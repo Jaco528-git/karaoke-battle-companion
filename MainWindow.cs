@@ -1,207 +1,202 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.IO;
-using System.Globalization;
+using System.Linq;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Runtime.InteropServices;
-using System.Web.Script.Serialization;
-using System.Security.Cryptography;
-using System.Windows.Forms;
-using System.Drawing;
-using Json = System.Collections.Generic.Dictionary<string,object>;
-
-class MainWindow:Form {
-    static readonly Color Ink=Color.FromArgb(33,39,66), Accent=Color.FromArgb(78,62,184), Muted=Color.FromArgb(83,96,121), Paper=Color.FromArgb(245,246,251);
-    class Entry { public string PathName,Label;public override string ToString(){return Label;} }
-    Panel audio,lyric,head;
-    ComboBox songs,takes,format,languages;
-    Label status,source,info;
-    Button mix,write,abort,exportTab,lyricTab,listen;
-    TrackBar voice,back,verb,shift;
-    TextBox editor;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Automation;
+using Microsoft.Win32;
+using System.Globalization;
+using Forms = System.Windows.Forms;
+using static Skin;
+[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyProduct("K 歌助手")]
+internal partial class MainWindow: Window {
+    const string White="F8F7FF",Muted="ACADC2",Purple="C0AAFF",Edge="30303E",Surface="1C1D28";
+    readonly Canvas root=new Canvas{Width=1080,Height=704,Background=Ink("12131B")};
+    readonly Canvas library=new Canvas(), audio=new Canvas(), lyrics=new Canvas();
+    readonly StackPanel entries=new StackPanel();
+    readonly Dial[] dials={
+        new Dial("我的人声",Purple,0,180,100,"%"),
+        new Dial("纯伴奏","87DAD9",0,160,88,"%"),
+        new Dial("立体声混响","F6B193",0,55,13,"%"),
+        new Dial("人声对齐","A9BFFF",-500,500,0," ms")
+    };
+    readonly Button[] formats=new Button[3];
+    readonly string[] types={"MP3","WAV","FLAC"};
+    readonly string[] locales={"中文","自动检测","粤语","日语","英语"};
+    readonly Canvas wave=new Canvas();
+    readonly ScrollViewer scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+    Button mix,listen,abort,takes,language,exportTab,lyricTab,write,manual,folder,recognize,save;
+    TextBox editor,search;
     CheckBox original;
-    string Song{get{return songs.SelectedItem==null?null:((Entry)songs.SelectedItem).PathName;}}
-    string initial="", label="", lastOutput="";
+    Border cover,underline;
+    TextBlock status,headline,lyricTitle,length,source,rate,indicator;
+    int formatIndex,langIndex;
+    string initial="",label="",lastOutput="",lastFolder=Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+    bool dirty;
     CancellationTokenSource cts;
-    Label TextAt(Control panel,string s,int x,int y,int w,int h=25,bool bold=false){
-        var l=new Label{Text=s,Left=x,Top=y,Width=w,Height=h,ForeColor=bold?Ink:Muted,AutoEllipsis=true,UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft};
-        if(bold)l.Font=new Font(Font,FontStyle.Bold);panel.Controls.Add(l);return l;
-    }
-    Button Btn(Control panel,string text,int x,int y,int width,Action click,bool dark=false){
-        var b=new Button{Left=x,Top=y,Width=width,Height=38,Text=text,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,UseVisualStyleBackColor=false};
-        b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>{try{click();}catch(Exception ex){Warn(ex.Message);}};PaintBtn(b,dark);panel.Controls.Add(b);return b;
-    }
-    static void PaintBtn(Button b,bool dark){b.BackColor=dark?Accent:Color.FromArgb(233,232,247);b.ForeColor=dark?Color.White:Accent;}
-    ComboBox Drop(Control p,int x,int y,int width,params string[] items){
-        var c=new ComboBox{Left=x,Top=y,Width=width,DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.System,ForeColor=Ink};
-        p.Controls.Add(c);if(items.Length>0){c.Items.AddRange(items);c.SelectedIndex=0;}return c;
-    }
-    TrackBar Slider(string name,int y,int min,int max,int val,string unit){
-        TextAt(audio,name,26,y,110,32,true);
-        var t=new TrackBar{Left=141,Top=y+1,Width=405,Minimum=min,Maximum=max,Value=val,LargeChange=5,TickStyle=TickStyle.None,Height=33,AutoSize=false,AccessibleName=name};
-        audio.Controls.Add(t);
-        var n=TextAt(audio,val+unit,562,y,94,32);
-        t.ValueChanged+=(s,e)=>n.Text=t.Value+unit;return t;
-    }
+    string Song {get{return selected==null?null:selected.PathName;}}
     MainWindow(){
-        Text="K 歌助手  ·  音频导出与歌词";StartPosition=FormStartPosition.CenterScreen;
-        AutoScaleMode=AutoScaleMode.None;Font=new Font("Microsoft YaHei UI",10);BackColor=Paper;
-        ClientSize=new Size(716,648);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
-        head=new Panel{Left=22,Top=14,Width=672,Height=143,BackColor=Paper};Controls.Add(head);
-        TextAt(head,"K 歌助手",0,0,200,37,true).Font=new Font(Font.FontFamily,17,FontStyle.Bold);
-        TextAt(head,"KARAOKE BATTLE    /    1.0",451,4,219,32);
-        songs=Drop(head,0,50,558);
-        Btn(head,"刷新曲库",568,44,104,Reload);
-        exportTab=Btn(head,"音频导出",0,98,144,()=>Tab(false),true);
-        lyricTab=Btn(head,"同步歌词",150,98,144,()=>Tab(true));
-        TextAt(head,"独立工具   ·   不修改原始录音",400,101,277,32);
-        audio=new Panel{Left=22,Top=163,Width=672,Height=410,BackColor=Color.White};
-        lyric=new Panel{Bounds=audio.Bounds,BackColor=Color.White,Visible=false};Controls.Add(audio);Controls.Add(lyric);
-        TextAt(audio,"演唱记录",26,21,92,30,true);takes=Drop(audio,142,23,499);
-        info=TextAt(audio,"",26,60,618,31);
-        voice=Slider("我的人声",104,0,180,100,"%");back=Slider("纯伴奏",154,0,160,88,"%");
-        verb=Slider("立体声混响",204,0,55,13,"%");shift=Slider("人声微调",254,-500,500,0," ms");
-        TextAt(audio,"正值让人声晚一点。默认按录制时的调号和麦克风延迟对齐。",26,295,625,31);
-        format=Drop(audio,26,349,198,"MP3 · 320 kbps","WAV · 24 bit","FLAC · 无损");
-        listen=Btn(audio,"试听上次导出",234,343,145,PlayLast);listen.Enabled=false;
-        mix=Btn(audio,"导出人声 + 伴奏",390,343,251,Export,true);
-        Btn(lyric,"选择 LRC",18,16,111,Pick);
-        languages=Drop(lyric,139,21,126,"中文","自动检测","粤语","日语","英语");
-        original=new CheckBox{Text="用原曲识别",Left=280,Top=20,Width=147,Height=30,ForeColor=Ink};lyric.Controls.Add(original);
-        Btn(lyric,"本地 AI 识别",457,16,194,Recognize,true);
-        source=TextAt(lyric,"",18,59,630,30);
-        editor=new TextBox{Left=20,Top=96,Width=631,Height=218,Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,Font=new Font("Microsoft YaHei UI",10),ForeColor=Ink,BackColor=Paper,BorderStyle=BorderStyle.FixedSingle,MaxLength=1000000};lyric.Controls.Add(editor);
-        TextAt(lyric,"先校对，再写入。原歌词会保留在字幕列表里。",18,316,627,31);
-        Btn(lyric,"另存为 LRC",20,353,175,SaveLrc);
-        Btn(lyric,"匹配文件夹",206,353,150,MatchFolder);
-        write=Btn(lyric,"作为主歌词写入曲库",367,353,284,Apply,true);
-        status=TextAt(this,"",22,582,550,55);
-        abort=Btn(this,"取消处理",581,589,112,()=>{if(cts!=null)cts.Cancel();});abort.Enabled=false;
-        songs.SelectedIndexChanged+=(s,e)=>RefreshSong();
-        takes.SelectedIndexChanged+=(s,e)=>{if(takes.SelectedItem!=null)info.Text="仅使用伴奏和你的录音，自动平衡音量，不叠加原唱。";};
-        FormClosing+=(s,e)=>{if(cts!=null){cts.Cancel();e.Cancel=true;status.Text="正在结束任务，完成后即可关闭。";}};
-        Shown+=(s,e)=>{try{Reload();}catch(Exception ex){Warn(ex.Message);}};
+        Title="K 歌助手 · 录音棚";FontFamily=Skin.Face;FontSize=15;Background=Ink("12131B");
+        WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanMinimize;
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        Resources[SystemColors.ScrollBarBrushKey]=Ink("232431");
+        Resources[SystemColors.ControlBrushKey]=Ink("38384D");
+        double scale=Math.Min(1, Math.Min((SystemParameters.WorkArea.Width-16)/1080,(SystemParameters.WorkArea.Height-16)/704));
+        Width=1080*scale;Height=704*scale;
+        Content=new Viewbox{Child=root,Stretch=Stretch.Uniform};
+        var mark=Skin.Logo(Purple);
+        Icon=mark;
+        Put(root,library,0,0,250,704);
+        library.Background=Ink("191A24");
+        Put(root,new Image{Source=mark},25,23,28,30);
+        Text(root,"K 歌助手",66,38,160,20,White,true);
+        var grip=Box(root,0,0,976,70,0,Brushes.Transparent);
+        grip.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed) DragMove();};
+        Box(root,250,69,830,1,0,Ink(Edge));
+        exportTab=ButtonAt(root,"音频导出",267,13,98,45,()=>Tab(false),"00000000",White,17);
+        lyricTab=ButtonAt(root,"同步歌词",375,13,98,45,()=>Tab(true),"00000000",Muted,17);
+        underline=Box(root,283,66,66,3,1.5,Ink(Purple));
+        Symbol(root,"\uE921","最小化",982,14,()=>WindowState=WindowState.Minimized);
+        Symbol(root,"\uE8BB","关闭",1028,14,Close);
+        Put(root,audio,250,70,830,585);Put(root,lyrics,250,70,830,585);
+        Box(root,282,655,766,1,0,Ink(Edge));
+        status=Text(root,"正在读取曲库…",282,678,652,13,Muted);
+        status.ToolTipOpening+=(s,e)=>status.ToolTip=status.Text;
+        status.ToolTip="状态";
+        abort=ButtonAt(root,"取消处理",942,662,106,33,()=>{if(cts!=null)cts.Cancel();},"423659",White,14);
+        abort.Visibility=Visibility.Collapsed;
+        BuildLibrary();BuildAudio();BuildLyrics();Tab(false);
+        Loaded+=(s,e)=>SafeRun(Reload);
+        Closing+=(s,e)=>{
+            if(cts!=null){cts.Cancel();e.Cancel=true;status.Text="正在取消，结束后可以关闭。";return;}
+            if(!CanDiscard()){e.Cancel=true;return;}
+            StopPreview();
+        };
     }
-    void Tab(bool l){lyric.Visible=l;audio.Visible=!l;PaintBtn(lyricTab,l);PaintBtn(exportTab,!l);}
-    void Warn(string msg){MessageBox.Show(this,msg,"K 歌助手",MessageBoxButtons.OK,MessageBoxIcon.Information);}
-    void Reload(){
-        string was=Song;songs.Items.Clear();takes.Items.Clear();mix.Enabled=false;editor.Clear();
-        var list=new List<Entry>();int bad=0;
-        string dir=Path.Combine(Studio.Shared,"songs");
-        if(!Directory.Exists(dir))throw new IOException("请将本工具放在启动简中版.exe 旁边，并等待同步完成。");
-        foreach(string song in Directory.GetDirectories(dir)){
-            try{
-                var j=Studio.Read(Path.Combine(song,"meta.json"));
-                int count=Directory.Exists(Path.Combine(song,"takes"))?Directory.GetFiles(Path.Combine(song,"takes"),"take.wav",SearchOption.AllDirectories).Length:0;
-                string id=Path.GetFileName(song);
-                list.Add(new Entry{PathName=song,Label=j["title"]+"   ·   "+count+" 次演唱   ·   "+id.Substring(0,Math.Min(id.Length,6))});
-            }catch{bad++;}
+    void Symbol(Canvas panel,string glyph,string title,int x,int y,Action action){
+        var btn=ButtonAt(panel,glyph,x,y,40,40,action,"00000000",Muted,15);
+        btn.FontFamily=new FontFamily("Segoe MDL2 Assets");btn.ToolTip=title;
+        AutomationProperties.SetName(btn,title);
+    }
+    void BuildLibrary(){
+        Box(library,17,88,216,40,10,Ink("232430"),Edge);
+        var glass=Text(library,"\uE721",29,108,25,16,Muted);
+        glass.FontFamily=new FontFamily("Segoe MDL2 Assets");
+        var hint=Text(library,"搜索歌曲",57,107,140,14,Muted);
+        hint.IsHitTestVisible=false;
+        search=Put(library,Input(),54,89,169,38);
+        AutomationProperties.SetName(search,"搜索歌曲");
+        search.TextChanged+=(s,e)=>{hint.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;Filter();};
+        search.PreviewKeyDown+=(s,e)=>{
+            if(e.Key==Key.Escape)search.Clear();
+            if(e.Key==Key.Enter && entries.Children.Count>0){
+                var first=entries.Children[0] as Button;
+                if(first!=null)first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+        };
+        Text(library,"我的曲库",25,162,140,14,Muted,true);
+        Symbol(library,"\uE72C","刷新曲库",189,142,()=>SafeRun(Reload));
+        scroll.Content=entries;
+        Put(library,scroll,12,186,237,426);
+        Box(library,24,625,201,1,0,Ink(Edge));
+        ButtonAt(library,"打开导出目录",20,640,207,44,()=>SafeRun(OpenFolder),"252633","DBD9EB",15);
+    }
+    TextBox Input(){
+        var t=new TextBox{Background=Brushes.Transparent,Foreground=Ink(White),CaretBrush=Ink(Purple),
+            BorderThickness=new Thickness(0),VerticalContentAlignment=VerticalAlignment.Center,
+            FontSize=15,SelectionBrush=Ink("9470E5")};
+        t.SpellCheck.IsEnabled=false;
+        return t;
+    }
+    void BuildAudio(){
+        Box(audio,32,25,766,185,18,Blend("342D52","212230",18),"413B5A");
+        cover=Box(audio,53,46,143,143,11,Ink("302849"));
+        headline=Text(audio,"请选择歌曲",221,68,394,25,White,true);
+        takes=ButtonAt(audio,"暂无录音",216,89,394,36,()=>ChooseTake(),"00000000","D3CEE8",14);
+        takes.HorizontalContentAlignment=HorizontalAlignment.Left;
+        takes.Padding=new Thickness(6,0,0,0);
+        Put(audio,wave,223,131,484,56);
+        length=Text(audio,"--:--",708,159,68,14,"DAD5F3",true);
+        length.TextAlignment=TextAlignment.Right;
+        listen=ButtonAt(audio,"▷  试听上次导出",626,51,148,38,()=>SafeRun(PlayLast),"25FFFFFF",White,14,19);
+        listen.IsEnabled=false;
+        Text(audio,"混音台",32,251,153,21,White,true);
+        ButtonAt(audio,"恢复默认",684,232,114,39,()=>{foreach(var d in dials)d.Reset();},"00000000",Muted,14);
+        Box(audio,32,287,766,200,16,Ink(Surface),Edge);
+        for(int i=0;i<4;i++){
+            if(i>0)Box(audio,32+191*i,323,1,127,0,Ink(Edge));
+            Put(audio,dials[i],33+191*i,287,190,200);
         }
-        var sorted=list.OrderByDescending(x=>Directory.Exists(Path.Combine(x.PathName,"takes"))&&Directory.GetFiles(Path.Combine(x.PathName,"takes"),"take.wav",SearchOption.AllDirectories).Length>0).ThenBy(x=>x.Label).ToList();
-        songs.Items.AddRange(sorted.ToArray());
-        if(sorted.Count>0)songs.SelectedIndex=Math.Max(0,sorted.FindIndex(t=>t.PathName==was));
-        status.Text="已读取 "+sorted.Count+" 首歌曲"+(bad>0?"，跳过 "+bad+" 个未完整同步的目录。":"。")+"  新录音请先在主程序里结束并保存。";
-    }
-    void RefreshSong(){
-        takes.Items.Clear();mix.Enabled=false;editor.Clear();source.Text="";initial="";
-        if(Song==null)return;
-        string dir=Path.Combine(Song,"takes");
-        if(Directory.Exists(dir))foreach(string d in Directory.GetDirectories(dir).OrderByDescending(x=>x)){
-            if(!File.Exists(Path.Combine(d,"take.wav")))continue;
-            try{
-                var m=Studio.Read(Path.Combine(d,"take.json"));
-                double pitch=Studio.Num(m,"pitch_shift");
-                takes.Items.Add(new Entry{PathName=d,Label=Path.GetFileName(d).Replace('T',' ').Replace('_',':')+"   ·   "+Math.Round(Studio.Num(m,"duration"),1)+" 秒   ·   "+(pitch>0?"+":"")+pitch+" 半音"});
-            }catch{continue;}
+        Box(audio,32,516,233,46,11,Ink("20212D"),Edge);
+        for(int i=0;i<3;i++){
+            int idx=i;
+            formats[i]=ButtonAt(audio,types[i],36+76*i,520,73,38,()=>SetFormat(idx));
         }
-        if(takes.Items.Count>0){takes.SelectedIndex=0;mix.Enabled=File.Exists(Path.Combine(Song,"inst.wav"));}
-        if(!mix.Enabled)info.Text="暂无可导出的演唱记录，或伴奏尚未就绪。";
-        try{
-            string path=Path.Combine(Song,"lyrics.json");
-            if(File.Exists(path))initial=File.ReadAllText(path);
-            string lrc=Studio.Candidate(Song,null);
-            if(lrc!=null)LoadLrc(lrc);
-            else source.Text="未找到同名 LRC。可以选择歌词文件，或用本机模型识别。";
-        }catch(Exception e){source.Text=e.Message;}
+        rate=Text(audio,"",282,539,202,14,Muted);
+        mix=ButtonAt(audio,"导出 MP3",571,513,227,52,()=>SafeRun(Export),Purple,"211635",18,13);
+        mix.Background=Blend("CEBCFF","B097FF",10);
+        mix.IsEnabled=false;
+        SetFormat(0);
     }
-    void LoadLrc(string file){
-        string text=Studio.ReadLrc(file);int n=Studio.Parse(text,Duration()).Count;
-        editor.Text=String.Join(Environment.NewLine,text.Split('\n').Where(line=>!line.TrimStart().StartsWith("{")).Select(line=>line.TrimEnd('\r')));editor.Modified=false;label=Path.GetFileName(file);
-        source.Text="已匹配 "+label+"   ·   "+n+" 行，尚未写入";
-    }
-    double Duration(){return Studio.Num(Studio.Read(Path.Combine(Song,"meta.json")),"duration_sec");}
-    void Pick(){if(Song==null)return;using(var d=new OpenFileDialog{Filter="同步歌词|*.lrc"})if(d.ShowDialog()==DialogResult.OK)LoadLrc(d.FileName);}
-    void MatchFolder(){
-        if(Song==null)return;
-        using(var d=new FolderBrowserDialog{Description="选择放有同名 LRC 的文件夹"})if(d.ShowDialog()==DialogResult.OK){
-            string path=Studio.Candidate(Song,d.SelectedPath);
-            if(path==null)Warn("该目录没有唯一匹配项，可以直接选择 LRC 文件。");else LoadLrc(path);
+    void SetFormat(int i){
+        formatIndex=i;
+        for(int j=0;j<3;j++){
+            formats[j].Background=i==j?Ink("423659"):Brushes.Transparent;
+            formats[j].Foreground=Ink(i==j?Purple:Muted);
         }
+        rate.Text=new[]{"320 kbps","24 bit  ·  PCM","24 bit  ·  无损"}[i];
+        mix.Content="↓    导出 "+types[i];
     }
-    string Title(){return Studio.Safe(Convert.ToString(Studio.Read(Path.Combine(Song,"meta.json"))["title"]));}
-    string Choose(string basename,string ext){
-        using(var d=new SaveFileDialog{FileName=basename+"."+ext,DefaultExt=ext,Filter=ext.ToUpperInvariant()+"|*."+ext,InitialDirectory=Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),RestoreDirectory=true,OverwritePrompt=false}){
-            if(d.ShowDialog(this)!=DialogResult.OK)return null;
-            if(File.Exists(d.FileName))throw new IOException("同名文件已存在，请另取文件名。");
-            if(!String.Equals(Path.GetExtension(d.FileName),"."+ext,StringComparison.OrdinalIgnoreCase))throw new IOException("文件扩展名与选择的格式不一致。");
-            return d.FileName;
+    void Tab(bool l){
+        lyrics.Visibility=l?Visibility.Visible:Visibility.Collapsed;
+        audio.Visibility=l?Visibility.Collapsed:Visibility.Visible;
+        Canvas.SetLeft(underline,l?391:283);
+        exportTab.Foreground=Ink(l?Muted:White);lyricTab.Foreground=Ink(l?White:Muted);
+    }
+    void BuildLyrics(){
+        lyricTitle=Text(lyrics,"请选择歌曲",32,50,580,23,White,true);
+        indicator=Text(lyrics,"",609,51,184,14,"87DAD9",true);indicator.TextAlignment=TextAlignment.Right;
+        Box(lyrics,32,86,766,78,14,Ink(Surface),Edge);
+        manual=ButtonAt(lyrics,"选择 LRC",46,104,107,41,()=>SafeRun(Pick),"333348");
+        folder=ButtonAt(lyrics,"匹配文件夹",162,104,116,41,()=>SafeRun(MatchFolder),"333348");
+        language=ButtonAt(lyrics,"中文   ▾",303,104,120,41,()=>Menu(language,locales,i=>{langIndex=i;language.Content=locales[i]+"   ▾";}),"333348");
+        original=Put(lyrics,new CheckBox{Content="用原曲识别",Foreground=Ink(White),VerticalContentAlignment=VerticalAlignment.Center},444,114,139,25);
+        recognize=ButtonAt(lyrics,"本地 AI 识别",600,104,181,41,()=>SafeRun(Recognize),Purple,"211635");
+        source=Text(lyrics,"",34,198,750,14,Muted);
+        Box(lyrics,32,223,766,243,15,Ink(Surface),Edge);
+        editor=Put(lyrics,Input(),49,235,731,219);
+        editor.VerticalContentAlignment=VerticalAlignment.Top;editor.AcceptsReturn=true;editor.AcceptsTab=false;
+        editor.TextWrapping=TextWrapping.Wrap;editor.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        editor.MaxLength=1000000;editor.FontSize=16;editor.TextChanged+=(s,e)=>{dirty=true;indicator.Text="草稿有改动";};
+        AutomationProperties.SetName(editor,"带时间的歌词草稿");
+        Text(lyrics,"校对后再写入，原歌词仍保留在字幕列表里。",34,489,760,14,Muted);
+        save=ButtonAt(lyrics,"另存为 LRC",32,518,156,45,()=>SafeRun(SaveLrc),"333348");
+        write=ButtonAt(lyrics,"设为主歌词并写入",575,515,223,50,()=>SafeRun(Apply),Purple,"211635",16);
+        LyricsEnabled(false);
+    }
+    void LyricsEnabled(bool on){
+        foreach(var item in new Control[]{manual,folder,language,original,recognize,save,write,editor})item.IsEnabled=on;
+    }
+    void Menu(Button target,string[] options,Action<int> choose){
+        var menu=new ContextMenu{PlacementTarget=target,Placement=PlacementMode.Bottom,FontFamily=Skin.Face,FontSize=14,MaxHeight=330};
+        for(int i=0;i<options.Length;i++){
+            int idx=i;var option=new MenuItem{Header=options[i].Replace("_","__"),Padding=new Thickness(10,6,10,6)};
+            option.Click+=(s,e)=>SafeRun(()=>choose(idx));menu.Items.Add(option);
         }
-    }
-    void SaveLrc(){
-        if(Song==null)return;Studio.Parse(editor.Text,Duration());
-        string dest=Choose(Title()+" - 校对","lrc");if(dest==null)return;
-        using(var fs=new FileStream(dest,FileMode.CreateNew))using(var w=new StreamWriter(fs,new UTF8Encoding(true)))w.Write(editor.Text);
-        status.Text="已保存 "+dest;
-    }
-    void Apply(){
-        if(Song==null)return;
-        int n=Studio.Parse(editor.Text,Duration()).Count;
-        if(MessageBox.Show(this,"将 "+n+" 行歌词添加到「"+Title()+"」并设为主要字幕？\n原字幕仍可选择，百度同步目录内的更改会同步到其他设备。","写入歌词",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
-        Studio.Apply(Song,editor.Text,String.IsNullOrWhiteSpace(label)?"助手校对":label,initial);
-        initial=File.ReadAllText(Path.Combine(Song,"lyrics.json"));source.Text="已写入 "+n+" 行歌词";
-        status.Text="重新打开该歌曲即可查看。";
-    }
-    void PlayLast(){
-        if(File.Exists(lastOutput))Process.Start(new ProcessStartInfo(lastOutput){UseShellExecute=true});
-        else Warn("找不到上次导出的文件。");
-    }
-    void Export(){
-        if(takes.SelectedItem==null)return;
-        string dir=((Entry)takes.SelectedItem).PathName;
-        string dest=Choose(Title()+" - "+Studio.Safe(Path.GetFileName(dir)),new[]{"mp3","wav","flac"}[format.SelectedIndex]);
-        if(dest==null)return;
-        int a=voice.Value,b=back.Value,c=verb.Value,d=shift.Value;
-        Work((t,report)=>Studio.Export(dir,dest,a,b,c,d,t,report),msg=>{lastOutput=dest;listen.Enabled=true;status.Text=msg;});
-    }
-    void Recognize(){
-        if(Song==null)return;
-        int language=new[]{50260,0,50358,50266,50259}[languages.SelectedIndex];
-        string song=Song;bool useMix=original.Checked;
-        if(editor.Modified&&MessageBox.Show("识别成功后将更新编辑框，是否继续？","未保存的文字",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-        Work((t,report)=>Studio.Recognize(song,language,useMix,t,report),text=>{
-            editor.Text=text;editor.Modified=false;label="本地 AI 识别";
-            source.Text="AI 草稿   ·   "+Studio.Parse(text,Duration()).Count+" 行，尚未写入";
-            status.Text="请先检查识别结果，可以另存为 LRC，或设为主歌词。";
-        });
-    }
-    async void Work(Func<CancellationToken,Action<string>,string> worker,Action<string> done){
-        if(cts!=null)return;
-        cts=new CancellationTokenSource();var token=cts.Token;
-        head.Enabled=audio.Enabled=lyric.Enabled=false;abort.Enabled=true;
-        try{
-            var result=await Task.Run(()=>worker(token,msg=>BeginInvoke(new Action(()=>status.Text=msg))));
-            done(result);
-        }catch(OperationCanceledException){status.Text="已取消。";}
-        catch(Exception e){status.Text="处理失败，原始文件已保留。";Warn(e.Message);}
-        finally{cts.Dispose();cts=null;abort.Enabled=false;head.Enabled=audio.Enabled=lyric.Enabled=true;}
+        menu.IsOpen=true;
     }
     [STAThread] public static void Main(){
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new MainWindow());
+        var app=new Application();
+        app.Run(new MainWindow());
     }
 }
