@@ -1,0 +1,16 @@
+﻿dist/
+__pycache__/
+*.exe
+*.dll
+*.so
+*.wav
+*.flac
+*.mp3
+*.lrc
+*.onnx*
+App/
+Shared/
+check.txt
+*.part
+*.tmp
+*.log
