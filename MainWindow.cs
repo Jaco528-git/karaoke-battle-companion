@@ -17,7 +17,7 @@ using Microsoft.Win32;
 using System.Globalization;
 using Forms = System.Windows.Forms;
 using static Skin;
-[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly:System.Reflection.AssemblyProduct("K 歌助手")]
 internal partial class MainWindow: Window {
     const string White="F8F7FF",Muted="ACADC2",Purple="C0AAFF",Edge="30303E",Surface="1C1D28";
@@ -54,11 +54,22 @@ internal partial class MainWindow: Window {
         double scale=Math.Min(1, Math.Min((SystemParameters.WorkArea.Width-16)/1080,(SystemParameters.WorkArea.Height-16)/704));
         Width=1080*scale;Height=704*scale;
         Content=new Viewbox{Child=root,Stretch=Stretch.Uniform};
-        var mark=Skin.Logo(Purple);
+        ImageSource mark=Skin.Logo(Purple);
+        // Keep the taskbar and the in-app mark in sync with the executable's icon.
+        try{
+            using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(MainWindow).Assembly.Location)){
+                if(icon!=null){
+                    mark=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                        icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+                    mark.Freeze();
+                }
+            }
+        }catch(System.ComponentModel.Win32Exception){ /* Keep the vector mark if the shell is unavailable. */ }
+        catch(ArgumentException){ /* The shell may reject some network paths. */ }
         Icon=mark;
         Put(root,library,0,0,250,704);
         library.Background=Ink("191A24");
-        Put(root,new Image{Source=mark},25,23,28,30);
+        Put(root,new Image{Source=mark,Stretch=Stretch.Uniform},21,19,38,38);
         Text(root,"K 歌助手",66,38,160,20,White,true);
         var grip=Box(root,0,0,976,70,0,Brushes.Transparent);
         grip.MouseLeftButtonDown+=(s,e)=>{if(e.LeftButton==MouseButtonState.Pressed) DragMove();};

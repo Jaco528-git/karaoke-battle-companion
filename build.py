@@ -52,7 +52,7 @@ def main():
     dist.mkdir(exist_ok=True)
     flags = compiler + ["/nologo", "/utf8output", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
              "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll"]
-    subprocess.run(flags + ["/lib:"+str(framework / "WPF"), "/r:WindowsBase.dll", "/r:System.Xaml.dll",
+    subprocess.run(flags + ["/win32icon:Studio.ico", "/lib:"+str(framework / "WPF"), "/r:WindowsBase.dll", "/r:System.Xaml.dll",
                             "/r:PresentationCore.dll", "/r:PresentationFramework.dll", "/r:System.Web.Extensions.dll", "/out:dist\\K歌助手.exe",
                             "Audio.cs", "Engine.cs", "Lyrics.cs", "MainWindow.cs", "Controls.cs",
                             "LibraryView.cs", "MediaPreview.cs", "Actions.cs"], cwd=HERE, check=True)
